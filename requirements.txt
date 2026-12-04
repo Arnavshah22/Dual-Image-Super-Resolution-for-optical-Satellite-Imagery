@@ -1,6 +1,6 @@
 torch>=2.3
 torchvision
 numpy
-opencv-python
+opencv-python-headless
 scikit-image
 matplotlib
