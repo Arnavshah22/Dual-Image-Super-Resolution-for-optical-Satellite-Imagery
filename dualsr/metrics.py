@@ -31,16 +31,44 @@ def masked_mean(t, mask):
 
 
 class SRLoss(torch.nn.Module):
-    """Masked L1 + ssim_weight * (1 - masked SSIM). Unclear HR pixels are ignored."""
+    """Masked L1 + ssim_weight * (1 - masked SSIM), corrected for shift and brightness like cPSNR.
 
-    def __init__(self, ssim_weight=0.1):
+    Proba-V HR images are shifted by up to a few pixels and have a slightly different brightness
+    from the LR frames. A plain pixel-wise loss punishes the model for that random offset, and on
+    real data it kept the model at bicubic quality. With shift_border > 0, for every shift of up to
+    +-shift_border px the mean brightness difference over clear pixels is removed, the shift with
+    the lowest L1 is kept per image, and SSIM is computed on that aligned crop.
+    shift_border=0 gives the plain loss. Unclear HR pixels are always ignored.
+    """
+
+    def __init__(self, ssim_weight=0.1, shift_border=3):
         super().__init__()
         self.ssim_weight = ssim_weight
+        self.shift_border = shift_border
 
     def forward(self, sr, hr, mask):
-        loss = masked_mean((sr - hr).abs(), mask).mean()
+        b = self.shift_border
+        if b == 0:
+            aligned, hr_c, m_c = sr, hr, mask
+            loss = masked_mean((sr - hr).abs(), mask).mean()
+        else:
+            H, W = hr.shape[-2:]
+            hr_c = hr[..., b:H - b, b:W - b]
+            m_c = mask[..., b:H - b, b:W - b]
+            n = m_c.sum(dim=(1, 2, 3)).clamp_min(1.0)
+            crops, l1s = [], []
+            for u in range(2 * b + 1):
+                for v in range(2 * b + 1):
+                    sr_c = sr[..., u:u + H - 2 * b, v:v + W - 2 * b]
+                    bias = ((hr_c - sr_c) * m_c).sum(dim=(1, 2, 3)) / n
+                    sr_c = sr_c + bias[:, None, None, None]
+                    crops.append(sr_c)
+                    l1s.append(masked_mean((sr_c - hr_c).abs(), m_c))
+            l1, best = torch.stack(l1s, dim=1).min(dim=1)          # [B], best shift per image
+            loss = l1.mean()
+            aligned = torch.stack(crops, dim=1)[torch.arange(sr.shape[0], device=sr.device), best]
         if self.ssim_weight > 0:
-            loss = loss + self.ssim_weight * (1 - masked_mean(ssim_map(sr.float(), hr.float()), mask).mean())
+            loss = loss + self.ssim_weight * (1 - masked_mean(ssim_map(aligned.float(), hr_c.float()), m_c).mean())
         return loss
 
 
@@ -73,6 +101,16 @@ def cpsnr(sr, hr, mask, border=3):
             cmse = (((hr_c - sr_c - b[:, None, None, None]) * m_c) ** 2).sum(dim=(1, 2, 3)) / n
             best = torch.minimum(best, cmse)
     return -10 * torch.log10(best.clamp_min(1e-12))
+
+
+def has_clear_pixels(mask, border=3):
+    """True for images whose HR mask has clear pixels inside the cPSNR crop.
+
+    With no clear pixels, the masked metrics divide 0 by 1 and return about 120 dB,
+    so such images must be left out of the averages.
+    """
+    H, W = mask.shape[-2:]
+    return mask[..., border:H - border, border:W - border].flatten(1).gt(0).any(dim=1)
 
 
 def summarize(values):

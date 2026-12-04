@@ -40,6 +40,8 @@ def get_args():
     ap.add_argument("--min-lr", type=float, default=1e-6)
     ap.add_argument("--warmup-epochs", type=float, default=3)
     ap.add_argument("--ssim-weight", type=float, default=0.1)
+    ap.add_argument("--shift-border", type=int, default=3,
+                    help="loss forgives HR/LR shifts up to N px and brightness offsets, like cPSNR (0 = plain loss)")
     ap.add_argument("--ema-decay", type=float, default=0.999)
     ap.add_argument("--feats", type=int, default=64)
     ap.add_argument("--n-blocks", type=int, default=16)
@@ -82,7 +84,7 @@ def main():
     ema = EMA(model, a.ema_decay)
     fwd = torch.compile(model) if a.compile else model
 
-    crit = SRLoss(a.ssim_weight)
+    crit = SRLoss(a.ssim_weight, a.shift_border)
     opt = torch.optim.Adam(model.parameters(), lr=a.lr, betas=(0.9, 0.99))
     steps_per_epoch = a.max_steps or len(train_dl)
     total = a.epochs * steps_per_epoch

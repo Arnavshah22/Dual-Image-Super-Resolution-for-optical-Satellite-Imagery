@@ -4,7 +4,7 @@ import copy
 import torch
 import torch.nn.functional as F
 
-from .metrics import cpsnr, psnr, ssim
+from .metrics import cpsnr, has_clear_pixels, psnr, ssim
 from .model import build_model
 
 
@@ -44,18 +44,21 @@ def evaluate(model, loader, device, amp=True, with_baseline=False, scale=3):
     for batch in loader:
         lr1, lr2 = batch["lr1"].to(device), batch["lr2"].to(device)
         hr, mask = batch["hr"].to(device), batch["mask"].to(device)
+        ok = has_clear_pixels(mask)  # fully cloudy HR images would score ~120 dB: skip them
+        if not ok.any():
+            continue
         with torch.autocast(device_type=device.type, enabled=amp and device.type == "cuda"):
             sr = model(lr1, lr2)
         sr = sr.float().clamp(0, 1)
-        sums["psnr"] += psnr(sr, hr, mask).sum().item()
-        sums["ssim"] += ssim(sr, hr, mask).sum().item()
-        sums["cpsnr"] += cpsnr(sr, hr, mask).sum().item()
+        sums["psnr"] += psnr(sr, hr, mask)[ok].sum().item()
+        sums["ssim"] += ssim(sr, hr, mask)[ok].sum().item()
+        sums["cpsnr"] += cpsnr(sr, hr, mask)[ok].sum().item()
         if with_baseline:
             b = bicubic_baseline(lr1, lr2, scale)
-            base["psnr"] += psnr(b, hr, mask).sum().item()
-            base["ssim"] += ssim(b, hr, mask).sum().item()
-            base["cpsnr"] += cpsnr(b, hr, mask).sum().item()
-        n += hr.shape[0]
+            base["psnr"] += psnr(b, hr, mask)[ok].sum().item()
+            base["ssim"] += ssim(b, hr, mask)[ok].sum().item()
+            base["cpsnr"] += cpsnr(b, hr, mask)[ok].sum().item()
+        n += int(ok.sum())
     out = {k: v / max(n, 1) for k, v in sums.items()}
     if with_baseline:
         out.update({f"bicubic_{k}": v / max(n, 1) for k, v in base.items()})

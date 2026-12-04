@@ -75,10 +75,12 @@ Differences between the two options:
 
 | | Option A (`dualsr/`) | Option B (`model_buildingEDSR_v2.ipynb`) |
 |---|---|---|
-| Loss | masked L1 + 0.1·(1 − SSIM) (`--ssim-weight`) | **shift- and brightness-corrected** masked L1 (same corrections as cPSNR) |
+| Loss | shift- and brightness-corrected masked L1 + 0.1·(1 − SSIM) on the aligned crop (`--ssim-weight`, `--shift-border`) | shift- and brightness-corrected masked L1 |
 | Extras | mask channel input, channel attention, EMA, grad clipping, warm-up | single-image EDSR baseline, held-out test split |
 
-On real Proba-V data, the plain masked L1 kept Option B at bicubic quality. The HR images are slightly shifted and brightness-offset relative to the LR frames, and the shift-corrected loss fixed it. Watch whether Option A's validation cPSNR rises above bicubic in the first few epochs.
+Both losses use the same corrections as cPSNR: for every shift of up to ±3 px, the mean brightness difference is removed, and the best shift is kept. Proba-V HR images are slightly shifted and brightness-offset relative to the LR frames. With a plain pixel-wise loss, the model stayed at bicubic quality on real data. Because small shifts are no longer penalised, plain PSNR can stay flat while cPSNR rises. Judge training by cPSNR.
+
+Images whose HR mask has no clear pixels are left out of the validation metrics, because they would otherwise score about 100–120 dB.
 
 > **PSNR numbers from v1 and v2 can't be compared directly.** v1 measured PSNR on per-image
 > stretched 8-bit images at ×4. v2 measures on radiometrically consistent 16-bit data at ×3. Judge v2
@@ -92,7 +94,7 @@ LR1 ─┐                                         ┌────────�
 LR2 ─┘
 ```
 
-Option A also feeds each frame's cloud mask to the encoder and adds channel attention to the residual blocks (about 1.6M parameters). Useful flags: `--n-blocks`, `--feats`, `--patch`, `--repeat`, `--pair-pool`, `--ssim-weight`, `--lr`, `--compile`, `--no-amp`.
+Option A also feeds each frame's cloud mask to the encoder and adds channel attention to the residual blocks (about 1.6M parameters). Useful flags: `--n-blocks`, `--feats`, `--patch`, `--repeat`, `--pair-pool`, `--ssim-weight`, `--shift-border`, `--lr`, `--compile`, `--no-amp`.
 
 ## Repository layout
 
